@@ -78,8 +78,23 @@ export class KeyboardAudioEngine {
     return this.ctx;
   }
 
+  private unlockedIos = false;
+
   public unlock(): void {
-    this.ensureContext();
+    const ctx = this.ensureContext();
+    if (!this.unlockedIos) {
+      this.unlockedIos = true;
+      try {
+        // Play a 1-sample silent buffer to reliably unlock Web Audio on iOS Safari
+        const buf = ctx.createBuffer(1, 1, 22050);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+      } catch {
+        // Ignore if context isn't ready yet
+      }
+    }
   }
 
   public async setProfile(profile: KeyboardProfile): Promise<void> {

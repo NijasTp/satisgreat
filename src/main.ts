@@ -9,6 +9,10 @@ import { KEYBOARD_PROFILES, type KeyboardProfile } from './models/keyboard/theme
 const container = document.getElementById('scene-container')!;
 const dock = document.getElementById('sound-dock')!;
 const hint = document.getElementById('hint')!;
+const btnZoomIn = document.getElementById('btn-zoom-in')!;
+const btnZoomOut = document.getElementById('btn-zoom-out')!;
+const btnResetView = document.getElementById('btn-reset-view')!;
+const btnLockOrbit = document.getElementById('btn-lock-orbit')!;
 
 // ── Renderer ─────────────────────────────────────────────────────────────────
 const renderer = new THREE.WebGLRenderer({
@@ -34,35 +38,134 @@ scene.environment = envTex;
 scene.environmentIntensity = 0.72;
 pmrem.dispose();
 
-// ── Camera (hero 3/4 establishing angle — unmistakably 3D) ───────────────────
-const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 100);
-const getDefaultCameraPos = (): THREE.Vector3 => {
-  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-  const distScale = aspect < 1 ? Math.min(1.85, 1.08 / aspect) : aspect < 1.35 ? 1.16 : 1.0;
-  return new THREE.Vector3(3.15 * distScale, 4.35 * distScale, 6.25 * distScale);
-};
-camera.position.copy(getDefaultCameraPos());
+// ── Responsive Camera Fitting ────────────────────────────────────────────────
+const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 120);
+const DEFAULT_TARGET = new THREE.Vector3(0, 0.34, 0);
 
-// ── Orbit Controls (full 360° orbit including underneath to see brass weight) ─
+// Approximate 3D keyboard bounds in world units (width ~7.4, depth ~2.75, height ~0.95)
+const BOARD_HALF_W = 3.92;
+const BOARD_HALF_D = 1.68;
+
+interface ViewFit {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  fov: number;
+  maxDistance: number;
+  minDistance: number;
+}
+
+const computeViewFit = (): ViewFit => {
+  const w = Math.max(1, window.innerWidth);
+  const h = Math.max(1, window.innerHeight);
+  const aspect = w / h;
+  const isPortrait = aspect < 0.95;
+  const isCompactLandscape = !isPortrait && h < 520;
+
+  // Slightly wider FOV on portrait phones keeps 3D depth natural while maximizing key tap size
+  const fov = isPortrait ? THREE.MathUtils.clamp(44 - aspect * 6, 36, 44) : isCompactLandscape ? 36 : 32;
+  const vFovRad = THREE.MathUtils.degToRad(fov);
+  const vTan = Math.tan(vFovRad * 0.5);
+  const hTan = vTan * aspect;
+
+  // Hero viewing direction: slightly steeper on portrait phones so keycaps are much easier to tap
+  const dir = isPortrait
+    ? new THREE.Vector3(0.14, 0.76, 0.63).normalize()
+    : new THREE.Vector3(0.38, 0.53, 0.76).normalize();
+
+  // Horizontal projection margin: leave generous breathing room so edges never clip
+  const fillX = isPortrait ? 0.91 : isCompactLandscape ? 0.80 : 0.76;
+  const fillY = isPortrait ? 0.58 : isCompactLandscape ? 0.66 : 0.62;
+
+  const projectedHalfW = isPortrait ? BOARD_HALF_W * 1.02 : BOARD_HALF_W * 0.95 + BOARD_HALF_D * 0.32;
+  const projectedHalfH = BOARD_HALF_D * Math.sin(isPortrait ? 0.82 : 0.62) + 0.55;
+
+  const distW = projectedHalfW / (hTan * fillX);
+  const distH = projectedHalfH / (vTan * fillY);
+  const dist = Math.max(distW, distH);
+
+  // Offset target slightly downward in portrait to account for the floating sound dock at bottom
+  const target = new THREE.Vector3(0, isPortrait ? 0.16 : isCompactLandscape ? 0.22 : 0.34, 0);
+  const position = target.clone().addScaledVector(dir, dist);
+
+  return {
+    position,
+    target,
+    fov,
+    minDistance: isPortrait ? 1.8 : 2.1,
+    maxDistance: Math.max(18, dist * 2.15),
+  };
+};
+
+// ── Orbit Controls ───────────────────────────────────────────────────────────
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, 0.34, 0);
 controls.enableDamping = true;
-controls.dampingFactor = 0.065;
+controls.dampingFactor = 0.068;
 controls.enablePan = true;
-controls.panSpeed = 0.75;
-controls.rotateSpeed = 0.72;
-controls.zoomSpeed = 0.85;
-controls.minDistance = 2.1;
-controls.maxDistance = 15.5;
+controls.panSpeed = 0.8;
+controls.rotateSpeed = 0.7;
+controls.zoomSpeed = 0.9;
 controls.minPolarAngle = 0.05;
 controls.maxPolarAngle = Math.PI - 0.06;
+controls.touches = {
+  ONE: THREE.TOUCH.ROTATE,
+  TWO: THREE.TOUCH.DOLLY_PAN,
+};
+
+const initialFit = computeViewFit();
+camera.fov = initialFit.fov;
+camera.updateProjectionMatrix();
+camera.position.copy(initialFit.position);
+controls.target.copy(initialFit.target);
+controls.minDistance = initialFit.minDistance;
+controls.maxDistance = initialFit.maxDistance;
 controls.update();
 
+// Smooth camera tween (for zoom buttons & reset view)
+let cameraTween: {
+  startPos: THREE.Vector3;
+  endPos: THREE.Vector3;
+  startTarget: THREE.Vector3;
+  endTarget: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+} | null = null;
+
+const cancelCameraTween = () => {
+  cameraTween = null;
+};
+
+const animateCameraTo = (endPos: THREE.Vector3, endTarget: THREE.Vector3, duration = 0.34) => {
+  cameraTween = {
+    startPos: camera.position.clone(),
+    endPos: endPos.clone(),
+    startTarget: controls.target.clone(),
+    endTarget: endTarget.clone(),
+    elapsed: 0,
+    duration,
+  };
+};
+
+const zoomByFactor = (factor: number) => {
+  const offset = camera.position.clone().sub(controls.target);
+  const currentDist = offset.length();
+  const nextDist = THREE.MathUtils.clamp(currentDist * factor, controls.minDistance, controls.maxDistance);
+  offset.setLength(nextDist);
+  animateCameraTo(controls.target.clone().add(offset), controls.target.clone(), 0.24);
+};
+
+const resetView = () => {
+  const fit = computeViewFit();
+  camera.fov = fit.fov;
+  camera.updateProjectionMatrix();
+  controls.minDistance = fit.minDistance;
+  controls.maxDistance = fit.maxDistance;
+  animateCameraTo(fit.position, fit.target, 0.48);
+};
+
 // ── Studio Lighting Rig ──────────────────────────────────────────────────────
-const ambient = new THREE.AmbientLight(0xf6f3ee, 0.28);
+const ambient = new THREE.AmbientLight(0xf6f3ee, 0.30);
 scene.add(ambient);
 
-// Primary softbox key light (upper front-right)
 const keyLight = new THREE.DirectionalLight(0xfff6e9, 2.35);
 keyLight.position.set(5.5, 9.5, 6.5);
 keyLight.castShadow = true;
@@ -78,19 +181,17 @@ keyLight.shadow.normalBias = 0.018;
 keyLight.shadow.radius = 4;
 scene.add(keyLight);
 
-// Cool architectural rim light (back-left) to carve CNC chamfers
 const rimLight = new THREE.DirectionalLight(0xcdddf5, 1.15);
 rimLight.position.set(-6.5, 4.2, -5.5);
 scene.add(rimLight);
 
-// Subtle warm bottom bounce so the engraved brass weight glows when orbiting underneath
-const underFill = new THREE.DirectionalLight(0xf7dec0, 0.82);
+const underFill = new THREE.DirectionalLight(0xf7dec0, 0.85);
 underFill.position.set(2.0, -5.5, 3.2);
 scene.add(underFill);
 
 // ── Soft Grounded Contact Shadow Plane ───────────────────────────────────────
 const shadowPlane = new THREE.Mesh(
-  new THREE.PlaneGeometry(24, 24),
+  new THREE.PlaneGeometry(26, 26),
   new THREE.ShadowMaterial({ opacity: 0.42 }),
 );
 shadowPlane.rotation.x = -Math.PI / 2;
@@ -108,12 +209,14 @@ const audio = new KeyboardAudioEngine();
 const applyBackdrop = (profile: KeyboardProfile): void => {
   document.documentElement.style.setProperty('--bg-b', profile.backdrop.center);
   document.documentElement.style.setProperty('--bg-a', profile.backdrop.edge);
+  document.documentElement.style.setProperty('--accent-glow', profile.dotColor);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', profile.backdrop.edge);
 };
 
 let activeProfileId = initialProfile.id;
 applyBackdrop(initialProfile);
 
-// Pre-warm audio context & default sound pack immediately on load/first gesture
 const preloadAll = () => {
   for (const p of KEYBOARD_PROFILES) {
     audio.preload(p);
@@ -125,7 +228,6 @@ const warmAudioOnce = () => {
   warmed = true;
   audio.unlock();
   void audio.setProfile(KEYBOARD_PROFILES.find((p) => p.id === activeProfileId) ?? initialProfile);
-  // Lazily preload the rest once idle so profile switches feel instant
   if ('requestIdleCallback' in window) {
     (window as unknown as { requestIdleCallback: (cb: () => void) => void }).requestIdleCallback(preloadAll);
   } else {
@@ -133,9 +235,8 @@ const warmAudioOnce = () => {
   }
 };
 
-// Also fetch default config silently right away
 void audio.setProfile(initialProfile).catch(() => {
-  // AudioContext will unlock on first user interaction if blocked by browser autoplay policy
+  // Unlocked on first gesture
 });
 
 // ── Minimal Floating Sound Profile Switcher ─────────────────────────────────
@@ -153,9 +254,11 @@ const selectProfile = (profile: KeyboardProfile): void => {
     const active = id === profile.id;
     btn.classList.toggle('is-active', active);
     btn.setAttribute('aria-pressed', String(active));
+    if (active) {
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    }
   }
 
-  // Play a delicate single demo tap on Space after switching so the user immediately hears the change!
   setTimeout(() => {
     const key = keyboard.keyByCode.get('Space');
     if (key && activeProfileId === profile.id) {
@@ -192,6 +295,38 @@ for (const profile of KEYBOARD_PROFILES) {
   buttons.set(profile.id, btn);
 }
 
+// ── View Control Buttons (Zoom In / Out / Reset / Lock Orbit) ───────────────
+let orbitLocked = false;
+
+const setOrbitLocked = (locked: boolean) => {
+  orbitLocked = locked;
+  controls.enableRotate = !locked;
+  controls.enablePan = !locked;
+  // Keep pinch zoom available even while rotation is locked on phone
+  controls.touches = locked
+    ? { ONE: undefined as unknown as THREE.TOUCH, TWO: THREE.TOUCH.DOLLY_ROTATE }
+    : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+  btnLockOrbit.classList.toggle('is-active', locked);
+  btnLockOrbit.setAttribute('aria-pressed', String(locked));
+  btnLockOrbit.setAttribute('title', locked ? 'Unlock orbit' : 'Lock orbit');
+  container.classList.toggle('is-locked', locked);
+};
+
+const wireCtrlBtn = (el: HTMLElement, action: () => void) => {
+  el.addEventListener('pointerdown', (e) => e.stopPropagation());
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+    warmAudioOnce();
+    dismissHint();
+    action();
+  });
+};
+
+wireCtrlBtn(btnZoomIn, () => zoomByFactor(0.76));
+wireCtrlBtn(btnZoomOut, () => zoomByFactor(1.32));
+wireCtrlBtn(btnResetView, resetView);
+wireCtrlBtn(btnLockOrbit, () => setOrbitLocked(!orbitLocked));
+
 // ── Subtle Hint Fade-Out ─────────────────────────────────────────────────────
 let hintHidden = false;
 const dismissHint = () => {
@@ -201,7 +336,10 @@ const dismissHint = () => {
 };
 
 controls.addEventListener('start', () => {
-  container.classList.add('is-orbiting');
+  cancelCameraTween();
+  if (!orbitLocked) {
+    container.classList.add('is-orbiting');
+  }
   dismissHint();
   warmAudioOnce();
 });
@@ -209,18 +347,14 @@ controls.addEventListener('end', () => {
   container.classList.remove('is-orbiting');
 });
 
-// ── Raycasting: Click/Tap Keys vs. Orbit Drag ────────────────────────────────
+// ── Raycasting: Forgiving Multi-Touch Key Tapping vs. Orbit Drag ─────────────
 const raycaster = new THREE.Raycaster();
 const pointerNdc = new THREE.Vector2();
 
-const updatePointerNdc = (clientX: number, clientY: number) => {
+const raycastKeyAt = (clientX: number, clientY: number): string | null => {
   const rect = renderer.domElement.getBoundingClientRect();
   pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
   pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-};
-
-const pickKeyAt = (clientX: number, clientY: number): string | null => {
-  updatePointerNdc(clientX, clientY);
   raycaster.setFromCamera(pointerNdc, camera);
   const hits = raycaster.intersectObjects(keyboard.hitMeshes, false);
   if (hits.length === 0) return null;
@@ -228,28 +362,78 @@ const pickKeyAt = (clientX: number, clientY: number): string | null => {
   return typeof code === 'string' ? code : null;
 };
 
+/**
+ * On touch screens, if a finger lands in the thin gap between two keycaps,
+ * gently snap to the nearest keycap within a small pixel radius.
+ */
+const pickKeyAt = (clientX: number, clientY: number, isTouch: boolean): string | null => {
+  const direct = raycastKeyAt(clientX, clientY);
+  if (direct || !isTouch) return direct;
+
+  const offsets: Array<[number, number]> = [
+    [0, -10],
+    [0, 10],
+    [-10, 0],
+    [10, 0],
+    [-8, -8],
+    [8, -8],
+    [-8, 8],
+    [8, 8],
+  ];
+  for (const [ox, oy] of offsets) {
+    const code = raycastKeyAt(clientX + ox, clientY + oy);
+    if (code) return code;
+  }
+  return null;
+};
+
 interface ActivePointer {
-  id: number;
   startX: number;
   startY: number;
   keyCode: string | null;
   dragged: boolean;
+  isTouch: boolean;
 }
-let activePointer: ActivePointer | null = null;
-const DRAG_THRESHOLD_PX = 6;
+const activePointers = new Map<number, ActivePointer>();
+
+const cancelAllActiveKeys = () => {
+  for (const p of activePointers.values()) {
+    if (p.keyCode) {
+      keyboard.releaseKey(p.keyCode);
+      p.keyCode = null;
+    }
+    p.dragged = true;
+  }
+};
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
   warmAudioOnce();
-  if (e.button !== 0) return;
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-  const hitCode = pickKeyAt(e.clientX, e.clientY);
-  activePointer = {
-    id: e.pointerId,
+  const isTouch = e.pointerType === 'touch';
+
+  // If 2nd touch lands while unlocked, treat as pinch-zoom/pan gesture rather than key press
+  if (isTouch && activePointers.size >= 1 && !orbitLocked) {
+    cancelAllActiveKeys();
+    activePointers.set(e.pointerId, {
+      startX: e.clientX,
+      startY: e.clientY,
+      keyCode: null,
+      dragged: true,
+      isTouch,
+    });
+    return;
+  }
+
+  const hitCode = pickKeyAt(e.clientX, e.clientY, isTouch);
+  activePointers.set(e.pointerId, {
     startX: e.clientX,
     startY: e.clientY,
     keyCode: hitCode,
     dragged: false,
-  };
+    isTouch,
+  });
+
   if (hitCode) {
     dismissHint();
     const k = keyboard.keyByCode.get(hitCode);
@@ -261,35 +445,39 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
 });
 
 renderer.domElement.addEventListener('pointermove', (e) => {
-  if (activePointer && e.pointerId === activePointer.id) {
-    const dist = Math.hypot(e.clientX - activePointer.startX, e.clientY - activePointer.startY);
-    if (dist > DRAG_THRESHOLD_PX && !activePointer.dragged) {
-      activePointer.dragged = true;
-      // Release pressed key silently if the user actually intended to orbit
-      if (activePointer.keyCode) {
-        keyboard.releaseKey(activePointer.keyCode);
-        activePointer.keyCode = null;
+  const ptr = activePointers.get(e.pointerId);
+  if (ptr) {
+    // When orbit is locked, allow forgiving thumb taps without cancelling on tiny finger roll
+    if (!orbitLocked) {
+      const threshold = ptr.isTouch ? 15 : 6;
+      const dist = Math.hypot(e.clientX - ptr.startX, e.clientY - ptr.startY);
+      if (dist > threshold && !ptr.dragged) {
+        ptr.dragged = true;
+        if (ptr.keyCode) {
+          keyboard.releaseKey(ptr.keyCode);
+          ptr.keyCode = null;
+        }
       }
     }
     return;
   }
 
-  // Hover cursor feedback when not orbiting
-  if (!container.classList.contains('is-orbiting')) {
-    const overKey = pickKeyAt(e.clientX, e.clientY) !== null;
+  if (e.pointerType === 'mouse' && !container.classList.contains('is-orbiting')) {
+    const overKey = raycastKeyAt(e.clientX, e.clientY) !== null;
     container.classList.toggle('is-hover-key', overKey);
   }
 });
 
 const finishPointer = (e: PointerEvent) => {
-  if (!activePointer || e.pointerId !== activePointer.id) return;
-  const code = activePointer.keyCode;
-  activePointer = null;
-  if (code) {
-    const k = keyboard.keyByCode.get(code);
+  const ptr = activePointers.get(e.pointerId);
+  if (!ptr) return;
+  activePointers.delete(e.pointerId);
+
+  if (ptr.keyCode) {
+    const k = keyboard.keyByCode.get(ptr.keyCode);
     if (k) {
-      keyboard.releaseKey(code);
-      audio.play(code, 'up', k.panX);
+      keyboard.releaseKey(ptr.keyCode);
+      audio.play(ptr.keyCode, 'up', k.panX);
     }
   }
 };
@@ -297,10 +485,12 @@ const finishPointer = (e: PointerEvent) => {
 window.addEventListener('pointerup', finishPointer);
 window.addEventListener('pointercancel', finishPointer);
 
+// Reliable iOS Safari audio unlock on touchend
+window.addEventListener('touchend', warmAudioOnce, { passive: true, once: true });
+
 // ── Real Physical Keyboard Typing Sync ───────────────────────────────────────
 const heldPhysicalKeys = new Set<string>();
 
-// Map right-side or alias DOM codes cleanly onto our 65% layout
 const resolveCode = (code: string): string => {
   if (code === 'ControlRight' || code === 'MetaRight' || code === 'ContextMenu') return 'Fn';
   if (code === 'Backquote') return 'Escape';
@@ -310,7 +500,6 @@ const resolveCode = (code: string): string => {
 
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
-  // Don't hijack browser shortcuts like Cmd+R / Ctrl+Shift+I
   if (e.metaKey && ['KeyR', 'KeyL', 'KeyW', 'KeyT'].includes(e.code)) return;
 
   warmAudioOnce();
@@ -322,7 +511,6 @@ window.addEventListener('keydown', (e) => {
 
   const k = keyboard.keyByCode.get(mapped);
   if (k) {
-    // Prevent Space / Arrow keys from scrolling or triggering focused pill clicks
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.code)) {
       e.preventDefault();
     }
@@ -346,27 +534,61 @@ window.addEventListener('blur', () => {
     keyboard.releaseKey(code);
   }
   heldPhysicalKeys.clear();
+  cancelAllActiveKeys();
 });
 
-// ── Resize Handling ──────────────────────────────────────────────────────────
+// ── Resize & Orientation Change Handling ─────────────────────────────────────
+let lastAspectBucket = window.innerWidth / Math.max(1, window.innerHeight) < 0.95 ? 'portrait' : 'landscape';
+
 const onResize = () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const w = Math.max(1, window.innerWidth);
+  const h = Math.max(1, window.innerHeight);
+  camera.aspect = w / h;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(w, h);
+
+  const fit = computeViewFit();
+  camera.fov = fit.fov;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  controls.minDistance = fit.minDistance;
+  controls.maxDistance = fit.maxDistance;
+
+  const bucket = w / h < 0.95 ? 'portrait' : 'landscape';
+  if (bucket !== lastAspectBucket) {
+    lastAspectBucket = bucket;
+    animateCameraTo(fit.position, fit.target, 0.38);
+  }
 };
+
 window.addEventListener('resize', onResize);
+window.addEventListener('orientationchange', () => {
+  setTimeout(onResize, 120);
+});
 
 // ── Animation Loop ───────────────────────────────────────────────────────────
 const clock = new THREE.Clock();
 
 const animate = () => {
   requestAnimationFrame(animate);
-  const dt = clock.getDelta();
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  if (cameraTween) {
+    cameraTween.elapsed += dt;
+    const rawT = Math.min(1, cameraTween.elapsed / cameraTween.duration);
+    // Smooth cubic ease-out
+    const eased = 1 - Math.pow(1 - rawT, 3);
+    camera.position.lerpVectors(cameraTween.startPos, cameraTween.endPos, eased);
+    controls.target.lerpVectors(cameraTween.startTarget, cameraTween.endTarget, eased);
+    if (rawT >= 1) cameraTween = null;
+  }
 
   controls.update();
   keyboard.update(dt);
 
   renderer.render(scene, camera);
 };
+
+// Suppress unused warning guard if needed
+void DEFAULT_TARGET;
 
 animate();
