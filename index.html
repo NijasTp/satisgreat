@@ -8,30 +8,133 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Satisgreat</title>
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #111216;
+      }
+      .bmc-pill, .view-controls, .sound-dock, .hint {
+        visibility: hidden;
+      }
+      .loader {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 28px;
+        background: radial-gradient(ellipse 80% 70% at 50% 44%, #262930 0%, #111216 70%, #0a0b0d 100%);
+      }
+      .loader-keys {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: clamp(5px, 1.5vw, 10px);
+        padding: 0 16px;
+      }
+      .lkey {
+        position: relative;
+        display: inline-block;
+        width: clamp(34px, 10.6vw, 56px);
+        height: calc(clamp(34px, 10.6vw, 56px) + clamp(6px, 1.5vw, 8px));
+        flex-shrink: 0;
+      }
+      .lkey-cap {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: clamp(34px, 10.6vw, 56px);
+        border-radius: clamp(7px, 2vw, 11px);
+        background: linear-gradient(180deg, #f3eee5 0%, #e5dfd3 100%);
+        color: #282c33;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        font-size: clamp(14px, 3.8vw, 22px);
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .lkey:last-child .lkey-cap {
+        background: linear-gradient(180deg, #689b93 0%, #56857e 100%);
+        color: #f4f0e8;
+      }
+      .loader-brand {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.34em;
+        color: rgba(242, 237, 228, 0.38);
+      }
+    </style>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='8' width='26' height='16' rx='4' fill='%23202226' stroke='%23d4b47c' stroke-width='2'/%3E%3Crect x='7' y='12' width='4' height='4' rx='1' fill='%23f2ede4'/%3E%3Crect x='13' y='12' width='4' height='4' rx='1' fill='%23f2ede4'/%3E%3Crect x='19' y='12' width='6' height='4' rx='1' fill='%23d4b47c'/%3E%3Crect x='7' y='18' width='18' height='3' rx='1' fill='%23f2ede4' opacity='.85'/%3E%3C/svg%3E" />
   </head>
   <body>
     <div id="scene-container"></div>
 
+    <a
+      href="https://buymeacoffee.com/sns11163r"
+      target="_blank"
+      rel="noopener noreferrer"
+      class="bmc-pill"
+      id="bmc-pill"
+      aria-label="Buy me a coffee — fuel the next satisfying drop"
+    >
+      <span class="bmc-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="19" height="19">
+          <path class="bmc-steam" d="M8.5 3.5c0 1.4-1.2 1.8-1.2 3.1M12 2.8c0 1.4-1.2 1.8-1.2 3.1M15.5 3.5c0 1.4-1.2 1.8-1.2 3.1" />
+          <path d="M5.5 9.5h11v4.8a5.2 5.2 0 0 1-5.2 5.2h-.6a5.2 5.2 0 0 1-5.2-5.2V9.5Z" />
+          <path d="M16.5 11h1.3a2.6 2.6 0 0 1 0 5.2h-1.3" />
+          <path d="M4.5 21h13" />
+        </svg>
+      </span>
+      <span class="bmc-copy">
+        <span class="bmc-title">Buy me a coffee</span>
+        <span class="bmc-caption">for the next satisfying drop</span>
+      </span>
+    </a>
+
     <div class="hint" id="hint" aria-hidden="true">Drag to orbit · Pinch or scroll to zoom · Tap keys</div>
 
     <div class="view-controls" id="view-controls" aria-label="View controls">
       <button type="button" class="ctrl-btn" id="btn-zoom-in" aria-label="Zoom in" title="Zoom in">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
       </button>
       <button type="button" class="ctrl-btn" id="btn-zoom-out" aria-label="Zoom out" title="Zoom out">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12h14" /></svg>
       </button>
       <button type="button" class="ctrl-btn" id="btn-reset-view" aria-label="Reset view" title="Reset view">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.7M4 4v4.7h4.7" /></svg>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.34-5.66L4 8.7M4 4v4.7h4.7" /></svg>
       </button>
       <button type="button" class="ctrl-btn" id="btn-lock-orbit" aria-label="Lock orbit for easy tapping" aria-pressed="false" title="Lock orbit">
-        <svg class="icon-unlocked" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V7.5a4 4 0 0 1 7.6-1.7" /></svg>
-        <svg class="icon-locked" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V7.5a4 4 0 0 1 8 0V11" /></svg>
+        <svg class="icon-unlocked" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V7.5a4 4 0 0 1 7.6-1.7" /></svg>
+        <svg class="icon-locked" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V7.5a4 4 0 0 1 8 0V11" /></svg>
       </button>
     </div>
 
     <nav class="sound-dock" id="sound-dock" aria-label="Keyboard sound profile"></nav>
+
+    <div class="loader" id="loader" role="status" aria-live="polite" aria-label="Loading Satisgreat">
+      <div class="loader-keys" aria-hidden="true">
+        <span class="lkey" style="--i: 0"><span class="lkey-cap">L</span></span>
+        <span class="lkey" style="--i: 1"><span class="lkey-cap">O</span></span>
+        <span class="lkey" style="--i: 2"><span class="lkey-cap">A</span></span>
+        <span class="lkey" style="--i: 3"><span class="lkey-cap">D</span></span>
+        <span class="lkey" style="--i: 4"><span class="lkey-cap">I</span></span>
+        <span class="lkey" style="--i: 5"><span class="lkey-cap">N</span></span>
+        <span class="lkey" style="--i: 6"><span class="lkey-cap">G</span></span>
+      </div>
+      <div class="loader-meta" aria-hidden="true">
+        <span class="loader-brand">SATISGREAT</span>
+        <span class="loader-track"><span class="loader-bar"></span></span>
+      </div>
+    </div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>

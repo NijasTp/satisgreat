@@ -9,10 +9,14 @@ import { KEYBOARD_PROFILES, type KeyboardProfile } from './models/keyboard/theme
 const container = document.getElementById('scene-container')!;
 const dock = document.getElementById('sound-dock')!;
 const hint = document.getElementById('hint')!;
+const loader = document.getElementById('loader');
 const btnZoomIn = document.getElementById('btn-zoom-in')!;
 const btnZoomOut = document.getElementById('btn-zoom-out')!;
 const btnResetView = document.getElementById('btn-reset-view')!;
 const btnLockOrbit = document.getElementById('btn-lock-orbit')!;
+const bmcPill = document.getElementById('bmc-pill');
+bmcPill?.addEventListener('pointerdown', (e) => e.stopPropagation());
+bmcPill?.addEventListener('click', (e) => e.stopPropagation());
 
 // ── Renderer ─────────────────────────────────────────────────────────────────
 const renderer = new THREE.WebGLRenderer({
@@ -235,9 +239,42 @@ const warmAudioOnce = () => {
   }
 };
 
-void audio.setProfile(initialProfile).catch(() => {
-  // Unlocked on first gesture
-});
+// ── Loading Screen Coordination ──────────────────────────────────────────────
+const loaderStartMs = performance.now();
+const LOADER_MIN_MS = 1250;
+const LOADER_MAX_MS = 3500;
+let sceneReady = false;
+let soundReady = false;
+let loaderDismissed = false;
+
+const dismissLoader = () => {
+  if (loaderDismissed || !loader) return;
+  loaderDismissed = true;
+  loader.classList.add('is-done');
+  loader.setAttribute('aria-hidden', 'true');
+  window.setTimeout(() => {
+    loader.remove();
+  }, 560);
+};
+
+const tryDismissLoader = () => {
+  if (loaderDismissed || !sceneReady || !soundReady) return;
+  const elapsed = performance.now() - loaderStartMs;
+  const remaining = Math.max(0, LOADER_MIN_MS - elapsed);
+  window.setTimeout(dismissLoader, remaining);
+};
+
+window.setTimeout(dismissLoader, LOADER_MAX_MS);
+
+void audio
+  .setProfile(initialProfile)
+  .catch(() => {
+    // Unlocked on first gesture
+  })
+  .finally(() => {
+    soundReady = true;
+    tryDismissLoader();
+  });
 
 // ── Minimal Floating Sound Profile Switcher ─────────────────────────────────
 const buttons = new Map<string, HTMLButtonElement>();
@@ -586,6 +623,11 @@ const animate = () => {
   keyboard.update(dt);
 
   renderer.render(scene, camera);
+
+  if (!sceneReady) {
+    sceneReady = true;
+    tryDismissLoader();
+  }
 };
 
 // Suppress unused warning guard if needed
